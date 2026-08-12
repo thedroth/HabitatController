@@ -1,0 +1,174 @@
+# ===========================================================================
+#  Vivarium controller configuration
+#
+#  !! THE SETPOINTS BELOW ARE PLACEHOLDERS !!
+#  Every number marked <<SPECIES>> must be replaced with values for your
+#  animal before this controller goes anywhere near a live enclosure. A
+#  crested gecko and a bearded dragon want almost opposite environments.
+#
+#  Hardware model: every outlet below is its own Kasa Wi-Fi device (a
+#  dimmer plug for heat and light, a plain switch for humidity), each
+#  plugged into a dumb, non-smart power strip for physical distribution
+#  only. There is no shared "strip" device anymore.
+# ===========================================================================
+
+interval_s: 10
+database: ./data/vivarium.sqlite3
+log_level: INFO
+
+# "leave"  - a clean shutdown leaves outlets where they are (systemd restarts
+#            us in ~5s, and the hardware thermostat is the real backstop)
+# "safe"   - a clean shutdown drops every off_on_fault outlet
+shutdown_action: leave
+
+# --------------------------------------------------------------------------
+# Default credentials, only needed if any of your devices use the newer
+# KLAP protocol (recent firmware, Tapo-branded hardware). Legacy devices
+# like the KP405 dimmer and HS200/KS200 switches need none of this -- omit
+# the whole block and per-outlet username/password if that's all you have.
+# --------------------------------------------------------------------------
+# auth:
+#   username: you@example.com
+#   password: your-tplink-password
+
+# --------------------------------------------------------------------------
+# Outlets. Give each device a DHCP reservation -- there's no strip-level
+# child lookup anymore, so a changed IP is a lost device, not a renamed one.
+# Run `kasa discover` to find hosts and confirm each one's model.
+# --------------------------------------------------------------------------
+outlets:
+  heat:                        # e.g. KP405 dimmer plug -> ceramic heat emitter
+    kind: dimmer
+    host: 192.168.1.51
+    min_level: 8                # most dimmers/CHEs buzz or won't fire below ~8%
+    ramp_pct_per_cycle: 15      # cap brightness change per control cycle
+    min_on_s: 120
+    min_off_s: 60
+    off_on_fault: true          # sensor fault -> fully off
+
+  light:                       # e.g. KP405 dimmer plug -> basking/daylight lamp
+    kind: dimmer
+    host: 192.168.1.52
+    min_level: 5
+    ramp_pct_per_cycle: 20
+    min_on_s: 60
+    min_off_s: 60
+    off_on_fault: false        # a sensor fault is no reason to blank the light
+
+  uvb:                          # e.g. HS200/KS200 switch -- NEVER dim a UVB lamp
+    kind: switch
+    host: 192.168.1.53
+    min_on_s: 600
+    min_off_s: 600
+    off_on_fault: false
+
+  fogger:                      # e.g. HS200/KS200 switch -> mister/fogger pump
+    kind: switch
+    host: 192.168.1.54
+    min_on_s: 30
+    min_off_s: 300
+    off_on_fault: true
+
+# --------------------------------------------------------------------------
+# Sensors
+# --------------------------------------------------------------------------
+sensors:
+  warm_air:
+    driver: sht4x              # I2C, address 0x44
+    channel: temperature
+    plausible_min: 0
+    plausible_max: 60
+
+  ambient_rh:
+    driver: sht4x
+    channel: humidity
+    plausible_min: 0
+    plausible_max: 100
+
+  cool_air:
+    driver: ds18b20
+    device_id: 28-XXXXXXXXXXXX    # ls /sys/bus/w1/devices/
+    plausible_min: 0
+    plausible_max: 60
+
+  basking_surface:
+    driver: mlx90614           # non-contact IR, aimed at the basking site
+    channel: object
+    plausible_min: 0
+    plausible_max: 80
+
+  # Swap any driver for 'simulated' to dry-run on a laptop with no hardware:
+  # warm_air:
+  #   driver: simulated
+  #   sim_value: 30.0
+
+# --------------------------------------------------------------------------
+# Control loops
+#
+# The heat and light loops drive dimmer outlets, so they're proportional:
+# 'proportional_range' is how many degrees below target the outlet ramps
+# from max brightness down to 0. The humidity loop drives a plain switch,
+# so it's hysteresis as before, and needs 'hysteresis' on each band.
+# --------------------------------------------------------------------------
+loops:
+  warm_side_heat:
+    sensor: warm_air
+    outlet: heat
+    action: raise
+    proportional_range: 4.0     # full power 4C below target, tapering to 0 at target
+    day:
+      target: 30.0              # <<SPECIES>>
+    night:
+      target: 22.0              # <<SPECIES>>  night drop
+    hard_max: 36.0               # <<SPECIES>>  force-off limit
+    hard_min: 15.0               # alarm only
+
+  basking_surface_heat:
+    sensor: basking_surface
+    outlet: light
+    action: raise
+    proportional_range: 6.0     # SURFACE temp, not air temp
+    day:
+      target: 40.0              # <<SPECIES>>
+    night:
+      target: -100.0            # never on at night (see also schedule.lights below)
+    hard_max: 48.0               # <<SPECIES>>
+
+  humidity:
+    sensor: ambient_rh
+    outlet: fogger
+    action: raise
+    day:
+      target: 55.0              # <<SPECIES>>
+      hysteresis: 10.0
+    night:
+      target: 70.0              # <<SPECIES>>  many species get a night rise
+      hysteresis: 10.0
+    hard_max: 95.0
+    max_on_s: 45                 # never fog for more than 45s at a stretch
+    cooldown_s: 900               # then wait 15 min so substrate can dry
+
+# --------------------------------------------------------------------------
+# Photoperiod. Outlets listed here are driven purely by the clock.
+#
+# The 'light' outlet is also governed by basking_surface_heat above (that
+# loop's night target of -100 keeps it dark at night); the schedule entry
+# here instead adds a soft sunrise/sunset ramp during the day rather than
+# snapping to whatever the proportional loop asks for.
+# --------------------------------------------------------------------------
+schedule:
+  timezone: America/Denver
+  lights_on: "07:00"
+  lights_off: "19:00"
+  lights:
+    - outlet: uvb
+      on_offset_min: 30          # UVB comes up half an hour after daylight starts
+      off_offset_min: -30        # and goes down half an hour before it ends
+
+# --------------------------------------------------------------------------
+# Alerts (ntfy.sh -- pick a long, unguessable topic name)
+# --------------------------------------------------------------------------
+notify:
+  enabled: false
+  ntfy_url: "https://ntfy.sh/change-me-to-something-unguessable"
+  min_interval_s: 900
