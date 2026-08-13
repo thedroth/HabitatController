@@ -1,0 +1,12 @@
+# Core
+python-kasa[speedups]>=0.7
+PyYAML>=6.0
+
+# Sensors (Raspberry Pi only -- omit these when running the simulator on a laptop)
+adafruit-blinka>=8.0
+adafruit-circuitpython-sht4x>=1.0
+adafruit-circuitpython-sht31d>=2.3
+adafruit-circuitpython-mlx90614>=1.2
+
+# Optional: systemd watchdog integration
+sdnotify>=0.3
