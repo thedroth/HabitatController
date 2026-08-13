@@ -1,6 +1,7 @@
 # Core
 python-kasa[speedups]>=0.7
 PyYAML>=6.0
+aiohttp>=3.9          # ntfy push alerts (also a python-kasa dependency)
 
 # Sensors (Raspberry Pi only -- omit these when running the simulator on a laptop)
 adafruit-blinka>=8.0

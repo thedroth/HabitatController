@@ -26,7 +26,6 @@ import time
 from dataclasses import dataclass
 
 from kasa import Device, Discover, KasaException, Module
-
 from .config import OutletConfig
 
 log = logging.getLogger(__name__)
